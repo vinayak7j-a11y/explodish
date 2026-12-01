@@ -40,7 +40,7 @@ const pushStart = (chatId, text) => queue.push({ update_id: nextUpdateId++, mess
 async function startApp(env) {
   const port = 4100 + Math.floor(Math.random() * 800);
   const db = path.join(os.tmpdir(), `explodish-tg-${process.pid}-${port}.db`);
-  const proc = spawn('node', ['server.js'], { env: { ...process.env, PORT: String(port), DB_FILE: db, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn('node', ['server.js'], { env: { ...process.env, PORT: String(port), DB_FILE: db, OPS_PASSWORD: 'tg-ops-pass', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let up = false, log = '';
   proc.stdout.on('data', d => { log += d; if (/running at/.test(log)) up = true; });
   proc.stderr.on('data', d => { log += d; });
@@ -71,6 +71,10 @@ async function waitFor(fn, ms) { const end = Date.now() + ms; while (Date.now() 
 
   const reg = await api('POST', '/api/auth/register', { name: 'Tele Cafe', email: `tg${Date.now()}@test.dev`, password: 'testpass123' });
   const slug = reg.json.slug;
+  // a new sign-up is private until the founder opens it (step 2.6), so open this one first
+  const opsLogin = await fetch(app.base + '/api/ops/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'tg-ops-pass' }) });
+  const opsCookie = opsLogin.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  await fetch(app.base + '/api/ops/restaurants/' + reg.json.id + '/go-live', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: opsCookie }, body: '{}' });
   const dish = (await api('POST', '/api/dishes', {
     name: 'Tele Burger', mode: 'A', basePrice: 149, category: 'Burgers', image: null, removalRefund: false, dietary: 'veg', jainFriendly: false,
     ingredients: [

@@ -111,7 +111,7 @@ function requireAuth(req, res, next) {
 
 // What the logged-in owner sees about their own account.
 function ownerRestaurant(r) {
-  return { id: r.id, slug: r.slug, name: r.name, email: r.email, active: r.active, createdAt: r.createdAt, status: r.status, plan: r.plan, whatsapp: r.whatsapp, paidUntil: r.paidUntil };
+  return { id: r.id, slug: r.slug, name: r.name, email: r.email, active: r.active, createdAt: r.createdAt, status: r.status, plan: r.plan, whatsapp: r.whatsapp, paidUntil: r.paidUntil, previewUntil: r.previewUntil };
 }
 // What the public (customers scanning a QR code) sees. No email, no dates.
 function customerRestaurant(r) {
@@ -365,7 +365,7 @@ app.put('/api/ops/restaurants/:id', requireOps, (req, res) => {
   if ('paidUntil' in b) {
     if (b.paidUntil !== null) {
       const s = b.paidUntil;
-      const ok = typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
+      const ok = realDay(s);
       if (!ok) return res.status(400).json({ error: 'Paid-until must be a real date like 2026-12-31' });
     }
     f.paidUntil = b.paidUntil;
@@ -378,6 +378,32 @@ app.put('/api/ops/restaurants/:id', requireOps, (req, res) => {
   store.setLifecycle(r.id, f);
   const fresh = store.findById(r.id);
   res.json(opsRestaurant({ ...fresh, dishCount: store.listDishes(r.id).length }));
+});
+/* true only for a real calendar day written like 2026-12-31 */
+function realDay(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + 'T00:00:00Z');
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+/* Go live: the restaurant's public menu opens. Paid-until defaults to 30 days from today (monthly, or no plan) or
+   365 days (yearly). The founder can pass a date, or null for a free pilot with no end date. */
+app.post('/api/ops/restaurants/:id/go-live', requireOps, (req, res) => {
+  const r = store.findById(String(req.params.id));
+  if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+  const b = req.body || {};
+  let paidUntil;
+  if (b.paidUntil === undefined) {
+    paidUntil = new Date(Date.now() + (r.plan === 'yearly' ? 365 : 30) * 86400000).toISOString().slice(0, 10);
+  } else if (b.paidUntil === null) {
+    paidUntil = null;
+  } else {
+    if (!realDay(b.paidUntil)) return res.status(400).json({ error: 'Paid-until must be a real date like 2026-12-31' });
+    if (b.paidUntil < new Date().toISOString().slice(0, 10)) return res.status(400).json({ error: 'Paid-until cannot be in the past' });
+    paidUntil = b.paidUntil;
+  }
+  store.setLifecycle(r.id, { status: 'live', paidUntil });
+  console.log('[ops] ' + r.name + ' (' + r.id + ') went live, paid until ' + (paidUntil || 'no end date'));
+  res.json(opsRestaurant({ ...store.findById(r.id), dishCount: store.listDishes(r.id).length }));
 });
 function newPreviewToken() { return crypto.randomBytes(12).toString('hex'); }
 /* Start (or restart) a private preview: status becomes 'preview', the link keeps working for 1 to 30 days (7 by default). */
@@ -445,7 +471,7 @@ function restaurantForCustomer(req) {
     return r;
   }
   const r = activeBySlug(req.params.slug);
-  if (r && r.status === 'preview' && ownerIdFromCookie(req) !== r.id) return null;
+  if (r && ['waiting', 'building', 'preview'].includes(r.status) && ownerIdFromCookie(req) !== r.id) return null; // not live yet: closed to the public
   return r;
 }
 function activeBySlug(slug) {

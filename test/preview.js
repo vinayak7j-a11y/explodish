@@ -52,6 +52,7 @@ async function run() {
   const dish = (await api('POST', '/api/dishes', { json: burger, cookie: owner })).json;
   const ops = (await api('POST', '/api/ops/login', { json: { password: 'test-ops-pass' } })).cookie;
 
+  await api('POST', '/api/ops/restaurants/' + id + '/go-live', { json: {}, cookie: ops });
   console.log('\nBefore a preview');
   check('the public menu works as before', (await api('GET', '/api/r/' + slug)).status === 200 && (await api('GET', '/api/r/' + slug + '/dishes')).json.length === 1);
 

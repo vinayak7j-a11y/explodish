@@ -54,6 +54,10 @@ async function run(slugHolder) {
   const reg = await call('POST', '/api/auth/register', { name: 'Smoke Test Cafe', email: `t${Date.now()}@test.dev`, password: 'testpass123' });
   check('register creates an account', reg.status === 201 && reg.json && reg.json.slug, `status ${reg.status}`);
   const slug = reg.json && reg.json.slug;
+  // a new sign-up is private until the founder opens it (step 2.6), so open this one first
+  const opsLogin = await fetch(BASE + '/api/ops/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'smoke-ops-pass' }) });
+  const opsCookie = opsLogin.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  await fetch(BASE + '/api/ops/restaurants/' + reg.json.id + '/go-live', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: opsCookie }, body: '{}' });
 
   const page = await call('GET', `/r/${slug}?table=4`);
   check('customer page returns HTML', page.status === 200 && page.type.includes('text/html'));
@@ -254,7 +258,7 @@ async function run(slugHolder) {
 }
 
 (async () => {
-  const server = spawn('node', ['server.js'], { env: { ...process.env, PORT: String(PORT), DB_FILE: DB }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn('node', ['server.js'], { env: { ...process.env, PORT: String(PORT), DB_FILE: DB, OPS_PASSWORD: 'smoke-ops-pass' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let up = false, log = '';
   server.stdout.on('data', d => { log += d; if (/running at/.test(log)) up = true; });
   server.stderr.on('data', d => { log += d; });

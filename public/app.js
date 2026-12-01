@@ -277,6 +277,39 @@ async function bootCustomer(){
   renderCustomerPage();
 }
 
+/* Where the restaurant is on its way to going live, shown at the top of the owner tools. */
+function statusCardHtml(){
+  const r = CURRENT_RESTAURANT || {};
+  const st = r.status || 'live';
+  const day = s => s ? new Date(s).toLocaleDateString(undefined, { day:'numeric', month:'short', year:'numeric' }) : '';
+  let title = '', text = '';
+  if(st === 'waiting'){
+    title = 'We got your sign-up';
+    text = 'We are getting your menu ready. You will get a private preview on WhatsApp. Until you go live, your menu is private and customers cannot open it.';
+  }else if(st === 'building'){
+    title = 'We are building your menu';
+    text = 'You will get a private preview on WhatsApp when it is ready. Until you go live, your menu is private and customers cannot open it.';
+  }else if(st === 'preview'){
+    title = 'Your private preview is ready';
+    text = 'Check your WhatsApp for the private link. Orders placed there are practice orders and ring your kitchen screen.'
+      + (r.previewUntil ? ' The link works until ' + day(r.previewUntil) + '.' : '');
+  }else if(st === 'expired'){
+    title = 'Your plan has ended';
+    text = 'Please contact Explodish to renew.';
+  }else if(r.paidUntil){
+    title = 'You are live';
+    text = 'Your menu is open to customers. Your plan is active until ' + day(r.paidUntil) + '.';
+  }else{
+    return '';
+  }
+  return '<div class="section-card" id="statusCard"><h3>' + title + '</h3><div class="sc-desc" style="margin-bottom:0;">' + text + '</div></div>';
+}
+function qrClosedNoticeHtml(){
+  const st = (CURRENT_RESTAURANT && CURRENT_RESTAURANT.status) || 'live';
+  if(['waiting','building','preview'].indexOf(st) === -1) return '';
+  return '<div class="sc-desc" style="color:var(--rust);">Your menu is not live yet, so these codes will not open it for customers. Print them after you go live.</div>';
+}
+
 /* Founder view (opened from /ops): a banner on top, and a panel with the menu photos the owner uploaded. */
 function renderOpsBanner(me){
   if(document.getElementById('opsBar')) return;
@@ -1325,6 +1358,7 @@ function ownerView(){
   `).join('');
 
   return `
+    ${statusCardHtml()}
     ${importCardHtml()}
     ${typeof previewCardHtml === 'function' ? previewCardHtml() : ''}
     <div class="section-card manual-sec">
@@ -1412,7 +1446,7 @@ function ownerView(){
     </div>
 
     <div class="section-card" id="qrSection">
-      <h3>Table QR codes</h3>
+      <h3>Table QR codes</h3>${qrClosedNoticeHtml()}
       <div class="sc-desc">Print one per table. Scanning it opens this same menu with the table number attached, so orders show up on the kitchen ticket as "Table 7" instead of a bare order ID — no app, no login, just a link.</div>
       <div class="field-row" style="align-items:flex-end;">
         <div class="field"><label>Number of tables</label><input type="number" id="tableCount" value="${tableQrCount}" min="1" max="200"></div>

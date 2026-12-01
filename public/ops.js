@@ -38,10 +38,12 @@
   }
   function menuLink(r) { return (state.publicUrl || location.origin) + '/r/' + r.slug; }
   function previewLink(r) { return r.previewToken ? (state.publicUrl || location.origin) + '/p/' + r.previewToken : menuLink(r); }
+  function addDays(n) { return new Date(Date.now() + n * 86400000).toISOString().slice(0, 10); }
   const TEMPLATES = [
     { label: 'Got your menu', text: r => 'Hi! This is Explodish. We got the menu for ' + r.name + '. We are building your menu now and will send you a private preview here.' },
     { label: 'Preview ready', text: r => 'Hi! Your Explodish preview for ' + r.name + ' is ready: ' + previewLink(r) + '\nOpen it on your phone, tap a dish and change it. Tell us what you think.' },
-    { label: 'Go live', text: r => 'Glad you like it! If you want to put ' + r.name + ' live on your table QR codes, reply here and we will share the next step.' }
+    { label: 'Go live', text: r => 'Glad you like it! If you want to put ' + r.name + ' live on your table QR codes, reply here and we will share the next step.' },
+    { label: 'You are live', text: r => 'You are live! Your menu is now open to customers. Log in at ' + (state.publicUrl || location.origin) + '/admin to print your table QR codes and put them on your tables.' }
   ];
   function waLink(r, text) { return 'https://wa.me/' + waDigits(r) + '?text=' + encodeURIComponent(text); }
   function current() { return state.list.find(r => r.id === state.openId); }
@@ -91,6 +93,7 @@
     if (!r) { state.view = 'list'; return listView(); }
     const statusBtns = STATUSES.map(s => el('button', { class: 'btn' + (r.status === s ? ' on' : ' sec'), text: LABEL[s], onclick: () => save({ status: s }) }));
     const paid = el('input', { type: 'date', value: r.paidUntil ? String(r.paidUntil).slice(0, 10) : '' });
+    const liveDate = el('input', { type: 'date', value: addDays(r.plan === 'yearly' ? 365 : 30) });
     const fileNodes = state.files.map(f => {
       const url = '/api/ops/restaurants/' + encodeURIComponent(r.id) + '/files/' + encodeURIComponent(f.name);
       return f.type === 'pdf'
@@ -126,6 +129,13 @@
         el('button', { class: 'btn', text: r.status === 'preview' ? 'Restart 7 days' : 'Start 7-day preview', onclick: startPreview }),
         r.previewToken ? el('button', { class: 'btn sec', text: 'Copy link', onclick: () => { try { navigator.clipboard.writeText(previewLink(r)); state.message = 'Link copied'; } catch (e) { state.message = 'Could not copy'; } detailView(); } }) : null
       ]),
+      el('h2', { text: 'Go live' }),
+      el('div', { class: 'muted', text: r.status === 'live'
+        ? 'Live' + (r.paidUntil ? ' until ' + String(r.paidUntil).slice(0, 10) : ' (no end date)') + '. Their menu is open to customers.'
+        : 'Opens their menu to customers. Do this after they have paid, or for a free pilot.' }),
+      el('div', { class: 'row' }, [liveDate,
+        el('button', { class: 'btn', text: r.status === 'live' ? 'Extend to this date' : 'Go live until this date', onclick: () => goLive(liveDate.value || undefined) }),
+        el('button', { class: 'btn sec', text: 'Go live, no end date (pilot)', onclick: () => goLive(null) })]),
       el('h2', { text: 'Paid until' }),
       el('div', { class: 'row' }, [paid,
         el('button', { class: 'btn', text: 'Save', onclick: () => save({ paidUntil: paid.value || null }) }),
@@ -152,6 +162,16 @@
       const updated = await api('POST', '/api/ops/restaurants/' + encodeURIComponent(state.openId) + '/preview', { days: 7 });
       state.list = state.list.map(x => x.id === updated.id ? updated : x);
       state.message = 'Preview started. Use "WhatsApp: Preview ready" to send the link.';
+    } catch (e) { state.error = e.message; }
+    detailView();
+  }
+  async function goLive(paidUntil) {
+    state.error = ''; state.message = '';
+    try {
+      const body = paidUntil === undefined ? {} : { paidUntil: paidUntil };
+      const updated = await api('POST', '/api/ops/restaurants/' + encodeURIComponent(state.openId) + '/go-live', body);
+      state.list = state.list.map(x => x.id === updated.id ? updated : x);
+      state.message = 'Live. Use "WhatsApp: You are live" to tell them.';
     } catch (e) { state.error = e.message; }
     detailView();
   }
