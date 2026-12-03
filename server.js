@@ -106,12 +106,16 @@ function requireAuth(req, res, next) {
   if (!restaurant || !restaurant.active) return res.status(401).json({ error: 'Account not available' });
   req.restaurantId = restaurant.id;
   req.viaOps = payload.viaOps === true;
+  // a password change or reset signs out every login made before it
+  if (restaurant.pwChangedAt && payload.iat < Math.floor(Date.parse(restaurant.pwChangedAt) / 1000)) {
+    return res.status(401).json({ error: 'Your password was changed. Please log in again' });
+  }
   next();
 }
 
 // What the logged-in owner sees about their own account.
 function ownerRestaurant(r) {
-  return { id: r.id, slug: r.slug, name: r.name, email: r.email, active: r.active, createdAt: r.createdAt, status: r.status, plan: r.plan, whatsapp: r.whatsapp, paidUntil: r.paidUntil, previewUntil: r.previewUntil, ...billingOf(r) };
+  return { id: r.id, slug: r.slug, name: r.name, email: r.email, active: r.active, createdAt: r.createdAt, status: r.status, plan: r.plan, whatsapp: r.whatsapp, paidUntil: r.paidUntil, previewUntil: r.previewUntil, mustChangePassword: !!r.mustChangePassword, ...billingOf(r) };
 }
 // What the public (customers scanning a QR code) sees. No email, no dates.
 function customerRestaurant(r) {
@@ -327,7 +331,7 @@ function opsRestaurant(r) {
   return {
     id: r.id, name: r.name, slug: r.slug, email: r.email, whatsapp: r.whatsapp, plan: r.plan, status: r.status,
     active: r.active, paidUntil: r.paidUntil, createdAt: r.createdAt, dishCount: r.dishCount || 0, fileCount: listMenuFiles(r.id).length,
-    previewToken: r.previewToken, previewUntil: r.previewUntil, ...billingOf(r)
+    previewToken: r.previewToken, previewUntil: r.previewUntil, ...billingOf(r), ...store.paymentSummary(r.id)
   };
 }
 app.post('/api/ops/login', rateLimit(10, 15 * 60 * 1000), (req, res) => {
@@ -379,6 +383,80 @@ app.put('/api/ops/restaurants/:id', requireOps, (req, res) => {
   const fresh = store.findById(r.id);
   res.json(opsRestaurant({ ...fresh, dishCount: store.listDishes(r.id).length }));
 });
+/* ---------- Password change and founder reset (step 2.3c) ---------- */
+const TEMP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'; // no look-alike characters (no i, l, o, 0, 1)
+function newTempPassword() {
+  const part = () => Array.from(crypto.randomBytes(5), b => TEMP_ALPHABET[b % TEMP_ALPHABET.length]).join('');
+  return part() + '-' + part();
+}
+app.post('/api/auth/change-password', requireAuth, rateLimit(10, 15 * 60 * 1000), async (req, res) => {
+  if (req.viaOps) return res.status(403).json({ error: "The founder view cannot change the owner's password" });
+  const b = req.body || {};
+  if (typeof b.currentPassword !== 'string' || typeof b.newPassword !== 'string' || !b.currentPassword || !b.newPassword) {
+    return res.status(400).json({ error: 'Please fill in both passwords' });
+  }
+  if (b.newPassword.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+  if (b.newPassword.length > 72) return res.status(400).json({ error: 'Password can be at most 72 characters' });
+  if (b.newPassword === b.currentPassword) return res.status(400).json({ error: 'Please choose a different password from the current one' });
+  const r = store.findById(req.restaurantId);
+  if (!(await bcrypt.compare(b.currentPassword, r.passwordHash))) return res.status(400).json({ error: 'Your current password is not correct' });
+  store.setPassword(r.id, await bcrypt.hash(b.newPassword, 10), false);
+  setAuthCookie(res, r.id); // this login carries on; every older one is signed out
+  res.json({ ok: true });
+});
+/* The founder makes a one-time temporary password. The owner must choose their own at once.
+   The password itself is shown once to the founder and is never written to the log. */
+app.post('/api/ops/restaurants/:id/reset-password', requireOps, rateLimit(30, 15 * 60 * 1000), async (req, res) => {
+  const r = store.findById(String(req.params.id));
+  if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+  const temp = newTempPassword();
+  store.setPassword(r.id, await bcrypt.hash(temp, 10), true);
+  console.log('[ops] password reset for ' + r.name + ' (' + r.id + ')');
+  res.set('Cache-Control', 'no-store');
+  res.json({ tempPassword: temp });
+});
+
+/* ---------- Payment log (step 2.3c): payments the founder has received, recorded by hand ---------- */
+const PAY_METHODS = ['upi', 'cash', 'bank', 'other'];
+app.get('/api/ops/summary', requireOps, (req, res) => {
+  res.json(store.paymentsByMonth(new Date().toISOString().slice(0, 7)));
+});
+app.get('/api/ops/restaurants/:id/payments', requireOps, (req, res) => {
+  const r = store.findById(String(req.params.id));
+  if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+  res.json(store.listPayments(r.id));
+});
+app.post('/api/ops/restaurants/:id/payments', requireOps, (req, res) => {
+  const r = store.findById(String(req.params.id));
+  if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+  const b = req.body || {};
+  if (!Number.isInteger(b.amount) || b.amount < 1 || b.amount > 1000000) {
+    return res.status(400).json({ error: 'Amount must be a whole number of rupees from 1 to 1000000' });
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const paidOn = b.paidOn === undefined || b.paidOn === null || b.paidOn === '' ? today : b.paidOn;
+  if (!realDay(paidOn)) return res.status(400).json({ error: 'Date must be a real date like 2026-12-31' });
+  if (paidOn > today) return res.status(400).json({ error: 'The payment date cannot be in the future' });
+  const method = b.method === undefined ? 'upi' : b.method;
+  if (!PAY_METHODS.includes(method)) return res.status(400).json({ error: 'Method must be UPI, cash, bank or other' });
+  let note = null;
+  if (b.note !== undefined && b.note !== null && b.note !== '') {
+    if (typeof b.note !== 'string' || b.note.length > 200) return res.status(400).json({ error: 'Note must be text up to 200 characters' });
+    note = b.note.trim() || null;
+  }
+  const id = crypto.randomBytes(6).toString('hex');
+  store.addPayment({ id, restaurantId: r.id, amount: b.amount, paidOn, method, note });
+  console.log('[ops] payment of Rs ' + b.amount + ' recorded for ' + r.name + ' (' + r.id + ')');
+  res.status(201).json({ id, amount: b.amount, paidOn, method, note, ...store.paymentSummary(r.id) });
+});
+app.delete('/api/ops/restaurants/:id/payments/:pid', requireOps, (req, res) => {
+  const r = store.findById(String(req.params.id));
+  if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+  if (!store.deletePayment(r.id, String(req.params.pid))) return res.status(404).json({ error: 'Payment not found' });
+  console.log('[ops] a payment record was deleted for ' + r.name + ' (' + r.id + ')');
+  res.json({ ok: true, ...store.paymentSummary(r.id) });
+});
+
 /* true only for a real calendar day written like 2026-12-31 */
 function realDay(s) {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;

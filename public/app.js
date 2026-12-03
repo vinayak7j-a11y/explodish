@@ -300,6 +300,42 @@ async function bootCustomer(){
   renderCustomerPage();
 }
 
+/* Change password. After a founder reset it opens by itself and asks for a new password (the temporary one is the "current" one). */
+function accountCardHtml(){
+  const r = CURRENT_RESTAURANT || {};
+  if(r.viaOps) return '';
+  const must = !!r.mustChangePassword;
+  const box = 'width:100%;box-sizing:border-box;margin:4px 0 10px;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;font-size:15px;';
+  return '<div class="section-card" id="accountCard"><h3>' + (must ? 'Choose a new password' : 'Your password') + '</h3>'
+    + '<div class="sc-desc">' + (must ? 'You are using a temporary password. Please choose your own now.' : 'Change the password you use to log in.') + '</div>'
+    + (must ? '' : '<button class="btn secondary" id="pwToggle" type="button">Change password</button>')
+    + '<div id="pwForm" style="display:' + (must ? 'block' : 'none') + ';margin-top:10px;">'
+    + '<label style="font-size:13px;opacity:.8;">' + (must ? 'Temporary password' : 'Current password') + '</label><input type="password" id="pwCurrent" autocomplete="current-password" style="' + box + '">'
+    + '<label style="font-size:13px;opacity:.8;">New password (at least 8 characters)</label><input type="password" id="pwNew" autocomplete="new-password" style="' + box + '">'
+    + '<label style="font-size:13px;opacity:.8;">New password again</label><input type="password" id="pwNew2" autocomplete="new-password" style="' + box + '">'
+    + '<div id="pwMsg" style="min-height:18px;font-size:13px;color:#ff9d8a;margin-bottom:8px;"></div>'
+    + '<button class="btn" id="pwSave" type="button">Save new password</button></div></div>';
+}
+function wireAccountCard(){
+  if(!document.getElementById('accountCard')) return;
+  const form = document.getElementById('pwForm'), toggle = document.getElementById('pwToggle');
+  if(toggle) toggle.addEventListener('click', ()=>{ form.style.display = form.style.display === 'none' ? 'block' : 'none'; });
+  document.getElementById('pwSave').addEventListener('click', async ()=>{
+    const msg = document.getElementById('pwMsg');
+    msg.style.color = '#ff9d8a'; msg.textContent = '';
+    const cur = document.getElementById('pwCurrent').value, n1 = document.getElementById('pwNew').value, n2 = document.getElementById('pwNew2').value;
+    if(!cur || !n1){ msg.textContent = 'Please fill in all the boxes'; return; }
+    if(n1 !== n2){ msg.textContent = 'The two new passwords are not the same'; return; }
+    try{
+      const r = await fetch('/api/auth/change-password', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ currentPassword: cur, newPassword: n1 }) });
+      let data = {}; try{ data = await r.json(); }catch(e){}
+      if(!r.ok) throw new Error(data.error || 'Could not change the password');
+      msg.style.color = '#8fd19e'; msg.textContent = 'Password changed.';
+      setTimeout(()=> window.location.reload(), 1200);
+    }catch(e){ msg.textContent = e.message; }
+  });
+}
+
 /* Where the restaurant is on its way to going live, shown at the top of the owner tools. */
 function statusCardHtml(){
   const r = CURRENT_RESTAURANT || {};
@@ -1388,6 +1424,7 @@ function ownerView(){
 
   return `
     ${statusCardHtml()}
+    ${accountCardHtml()}
     ${importCardHtml()}
     ${typeof previewCardHtml === 'function' ? previewCardHtml() : ''}
     <div class="section-card manual-sec">
@@ -1781,6 +1818,7 @@ function attachOwnerHandlers(){
     });
   });
 
+  wireAccountCard();
   document.getElementById('tableCount').addEventListener('input', e=>{
     tableQrCount = Math.max(1, Math.min(200, parseInt(e.target.value)||1));
   });

@@ -4,7 +4,7 @@
   const root = document.getElementById('root');
   const STATUSES = ['waiting', 'building', 'preview', 'live', 'expired'];
   const LABEL = { waiting: 'Waiting', building: 'Building', preview: 'Preview', live: 'Live', expired: 'Expired' };
-  const state = { view: 'boot', list: [], filter: 'all', openId: null, files: [], publicUrl: '', error: '', message: '' };
+  const state = { view: 'boot', list: [], filter: 'all', openId: null, files: [], publicUrl: '', error: '', message: '', payments: [], summary: null, tempPassword: null };
 
   function el(tag, props, kids) {
     const e = document.createElement(tag);
@@ -107,6 +107,7 @@
         el('button', { class: 'btn sec', text: 'Refresh', onclick: refresh }), ' ',
         el('button', { class: 'btn sec', text: 'Log out', onclick: logout })])]),
       el('div', { class: 'err', text: state.error }),
+      state.summary ? el('div', { class: 'muted', text: 'Received this month: ₹' + state.summary.monthTotal + ' (' + state.summary.monthCount + ' payment' + (state.summary.monthCount === 1 ? '' : 's') + ')  ·  all time: ₹' + state.summary.allTime }) : null,
       el('div', { class: 'chips' }, chips),
       rows.length ? el('div', {}, rows) : el('div', { class: 'muted', text: state.list.length ? 'Nobody in this group.' : 'No restaurants yet.' })
     ]);
@@ -117,6 +118,17 @@
     if (!r) { state.view = 'list'; return listView(); }
     const statusBtns = STATUSES.map(s => el('button', { class: 'btn' + (r.status === s ? ' on' : ' sec'), text: LABEL[s], onclick: () => save({ status: s }) }));
     const paid = el('input', { type: 'date', value: r.paidUntil ? String(r.paidUntil).slice(0, 10) : '' });
+    const payAmount = el('input', { type: 'number', placeholder: 'Amount in ₹', min: '1', step: '1', inputmode: 'numeric' });
+    const payDate = el('input', { type: 'date', value: addDays(0) });
+    const payMethod = el('select', {}, [el('option', { value: 'upi', text: 'UPI' }), el('option', { value: 'cash', text: 'Cash' }), el('option', { value: 'bank', text: 'Bank transfer' }), el('option', { value: 'other', text: 'Other' })]);
+    const payNote = el('input', { type: 'text', placeholder: 'Note (optional)', maxlength: '200' });
+    const payRows = state.payments.map(p => el('div', { class: 'pay' }, [
+      el('div', {}, ['₹' + p.amount + '  ·  ' + p.method.toUpperCase() + '  ·  ' + p.paidOn + (p.note ? '  ·  ' + p.note : '')]),
+      el('button', { class: 'btn sec', text: 'Delete', onclick: () => deletePayment(p.id) })
+    ]));
+    const tempText = state.tempPassword
+      ? 'Hi! Here is a temporary password for your Explodish login (' + r.email + '): ' + state.tempPassword + '\nLog in at ' + (state.publicUrl || location.origin) + '/admin and you will be asked to choose your own new password.'
+      : '';
     const liveDate = el('input', { type: 'date', value: addDaysFrom(renewFrom(r), r.plan === 'yearly' ? 365 : 30) });
     const fileNodes = state.files.map(f => {
       const url = '/api/ops/restaurants/' + encodeURIComponent(r.id) + '/files/' + encodeURIComponent(f.name);
@@ -164,6 +176,23 @@
       el('div', { class: 'row' }, [paid,
         el('button', { class: 'btn', text: 'Save', onclick: () => save({ paidUntil: paid.value || null }) }),
         el('button', { class: 'btn sec', text: 'Clear', onclick: () => save({ paidUntil: null }) })]),
+      el('h2', { text: 'Payments' }),
+      el('div', { class: 'muted', text: (r.paymentsCount || 0) + ' recorded  ·  total ₹' + (r.paymentsTotal || 0) + (r.lastPaymentOn ? '  ·  last on ' + r.lastPaymentOn : '') }),
+      state.payments.length ? el('div', {}, payRows) : null,
+      el('div', { class: 'row' }, [payAmount, payMethod]),
+      el('div', { class: 'row' }, [payDate, payNote]),
+      el('div', { class: 'row' }, [el('button', { class: 'btn', text: 'Add payment', onclick: () => addPayment(payAmount.value, payDate.value, payMethod.value, payNote.value) })]),
+      el('h2', { text: 'Owner login' }),
+      el('div', { class: 'muted', text: 'Login email: ' + r.email + '. If they forgot their password, make a temporary one and send it on WhatsApp. They must choose their own at once.' }),
+      el('div', { class: 'row' }, [el('button', { class: 'btn sec', text: 'Reset password', onclick: resetPassword })]),
+      state.tempPassword ? el('div', { class: 'card' }, [
+        el('div', { class: 'muted', text: 'Temporary password (shown only now):' }),
+        el('div', { class: 'temp', text: state.tempPassword }),
+        el('div', { class: 'row' }, [
+          el('a', { class: 'btn' + (waDigits(r) ? '' : ' sec'), href: waDigits(r) ? waLink(r, tempText) : '#', target: '_blank', rel: 'noopener', text: 'WhatsApp: send it' }),
+          el('button', { class: 'btn sec', text: 'Copy message', onclick: () => { try { navigator.clipboard.writeText(tempText); state.message = 'Copied'; } catch (e) { state.message = 'Could not copy'; } detailView(); } })
+        ])
+      ]) : null,
       el('h2', { text: 'Menu files (' + state.files.length + ')' }),
       state.files.length ? el('div', { class: 'files' }, fileNodes) : el('div', { class: 'muted', text: 'No files uploaded.' }),
       el('h2', { text: 'WhatsApp messages' }),
@@ -199,6 +228,44 @@
     } catch (e) { state.error = e.message; }
     detailView();
   }
+  async function reloadList() {
+    try { state.list = await api('GET', '/api/ops/restaurants'); state.summary = await api('GET', '/api/ops/summary'); } catch (e) { state.error = e.message; }
+  }
+  async function addPayment(amount, paidOn, method, note) {
+    state.error = ''; state.message = '';
+    try {
+      const body = { amount: amount === '' ? null : Number(amount), method: method };
+      if (paidOn) body.paidOn = paidOn;
+      if (note) body.note = note;
+      await api('POST', '/api/ops/restaurants/' + encodeURIComponent(state.openId) + '/payments', body);
+      state.payments = await api('GET', '/api/ops/restaurants/' + encodeURIComponent(state.openId) + '/payments');
+      await reloadList();
+      state.message = 'Payment recorded. Now use Go live or Renew to set the paid-until date.';
+    } catch (e) { state.error = e.message; }
+    detailView();
+  }
+  async function deletePayment(pid) {
+    if (!window.confirm('Delete this payment record? This cannot be undone.')) return;
+    state.error = ''; state.message = '';
+    try {
+      await api('DELETE', '/api/ops/restaurants/' + encodeURIComponent(state.openId) + '/payments/' + encodeURIComponent(pid));
+      state.payments = await api('GET', '/api/ops/restaurants/' + encodeURIComponent(state.openId) + '/payments');
+      await reloadList();
+      state.message = 'Payment record deleted.';
+    } catch (e) { state.error = e.message; }
+    detailView();
+  }
+  async function resetPassword() {
+    const r = current();
+    if (!r || !window.confirm('Make a new temporary password for ' + r.name + '? Their old password stops working and everyone logged in is signed out.')) return;
+    state.error = ''; state.message = '';
+    try {
+      const res = await api('POST', '/api/ops/restaurants/' + encodeURIComponent(state.openId) + '/reset-password');
+      state.tempPassword = res.tempPassword;
+      state.message = 'New temporary password made. Send it now; it is not shown again.';
+    } catch (e) { state.error = e.message; }
+    detailView();
+  }
   async function openEditor() {
     state.error = ''; state.message = '';
     try {
@@ -207,12 +274,14 @@
     } catch (e) { state.error = e.message; detailView(); }
   }
   async function openRestaurant(id) {
-    state.openId = id; state.view = 'detail'; state.files = []; state.error = ''; state.message = '';
+    state.openId = id; state.view = 'detail'; state.files = []; state.payments = []; state.tempPassword = null; state.error = ''; state.message = '';
     detailView();
     try { state.files = await api('GET', '/api/ops/restaurants/' + encodeURIComponent(id) + '/files'); } catch (e) { state.error = e.message; }
+    try { state.payments = await api('GET', '/api/ops/restaurants/' + encodeURIComponent(id) + '/payments'); } catch (e) { state.error = e.message; }
     if (state.openId === id) detailView();
   }
   async function refresh() {
+    try { state.summary = await api('GET', '/api/ops/summary'); } catch (e) { state.summary = null; }
     try { state.list = await api('GET', '/api/ops/restaurants'); state.error = ''; }
     catch (e) { if (e.status === 401) return loginView('Please log in again'); state.error = e.message; }
     if (state.view === 'list') listView();

@@ -61,15 +61,27 @@ if (!db.prepare('PRAGMA table_info(restaurants)').all().some(c => c.name === 'or
 const STATUSES = ['waiting', 'building', 'preview', 'live', 'expired'];
 {
   const have = new Set(db.prepare('PRAGMA table_info(restaurants)').all().map(c => c.name));
-  const add = { status: "TEXT NOT NULL DEFAULT 'live'", plan: 'TEXT', whatsapp: 'TEXT', paid_until: 'TEXT', preview_token: 'TEXT', preview_until: 'TEXT' };
+  const add = { status: "TEXT NOT NULL DEFAULT 'live'", plan: 'TEXT', whatsapp: 'TEXT', paid_until: 'TEXT', preview_token: 'TEXT', preview_until: 'TEXT', must_change_password: 'INTEGER NOT NULL DEFAULT 0', pw_changed_at: 'TEXT' };
   for (const [col, def] of Object.entries(add)) if (!have.has(col)) db.exec('ALTER TABLE restaurants ADD COLUMN ' + col + ' ' + def);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_restaurants_preview ON restaurants(preview_token)');
 }
 
+/* step 2.3c: payments the founder has received, recorded by hand. Amounts are whole rupees. */
+db.exec(`CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  restaurant_id TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  paid_on TEXT NOT NULL,
+  method TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_payments_restaurant ON payments(restaurant_id, paid_on)');
+
 const toRestaurant = r => r && ({
   id: r.id, slug: r.slug, name: r.name, email: r.email,
   passwordHash: r.password_hash, active: !!r.active, orderingPaused: !!r.ordering_paused, createdAt: r.created_at,
-  status: r.status || 'live', plan: r.plan || null, whatsapp: r.whatsapp || null, paidUntil: r.paid_until || null, previewToken: r.preview_token || null, previewUntil: r.preview_until || null
+  status: r.status || 'live', plan: r.plan || null, whatsapp: r.whatsapp || null, paidUntil: r.paid_until || null, previewToken: r.preview_token || null, previewUntil: r.preview_until || null, mustChangePassword: !!r.must_change_password, pwChangedAt: r.pw_changed_at || null
 });
 
 const q = {
@@ -166,6 +178,24 @@ module.exports = {
     const dishCounts = new Map(db.prepare('SELECT restaurant_id, COUNT(*) AS c FROM dishes GROUP BY restaurant_id').all().map(r => [r.restaurant_id, r.c]));
     return db.prepare('SELECT * FROM restaurants ORDER BY created_at DESC, rowid DESC').all()
       .map(r => ({ ...toRestaurant(r), dishCount: dishCounts.get(r.id) || 0 }));
+  },
+  /* Sets a new password hash. Every login made before this moment stops working. */
+  setPassword: (rid, hash, mustChange) => db.prepare('UPDATE restaurants SET password_hash = ?, must_change_password = ?, pw_changed_at = ? WHERE id = ?').run(hash, mustChange ? 1 : 0, new Date().toISOString(), rid).changes,
+  addPayment: p => {
+    db.prepare('INSERT INTO payments (id, restaurant_id, amount, paid_on, method, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(p.id, p.restaurantId, p.amount, p.paidOn, p.method, p.note || null, new Date().toISOString());
+    return p.id;
+  },
+  listPayments: rid => db.prepare('SELECT * FROM payments WHERE restaurant_id = ? ORDER BY paid_on DESC, created_at DESC, rowid DESC').all(rid)
+    .map(x => ({ id: x.id, amount: x.amount, paidOn: x.paid_on, method: x.method, note: x.note, createdAt: x.created_at })),
+  deletePayment: (rid, pid) => db.prepare('DELETE FROM payments WHERE id = ? AND restaurant_id = ?').run(pid, rid).changes,
+  paymentSummary: rid => {
+    const x = db.prepare('SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n, MAX(paid_on) AS last FROM payments WHERE restaurant_id = ?').get(rid);
+    return { paymentsTotal: x.total, paymentsCount: x.n, lastPaymentOn: x.last || null };
+  },
+  paymentsByMonth: month => {
+    const m = db.prepare('SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM payments WHERE substr(paid_on, 1, 7) = ?').get(month);
+    const a = db.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM payments').get();
+    return { month, monthTotal: m.total, monthCount: m.n, allTime: a.total };
   },
   findByPreviewToken: t => (t ? (toRestaurant(db.prepare('SELECT * FROM restaurants WHERE preview_token = ?').get(String(t))) || null) : null),
   /* Changes only the lifecycle fields that are passed. An unknown status is refused and nothing is changed. */
