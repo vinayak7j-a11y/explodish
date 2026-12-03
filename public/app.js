@@ -246,6 +246,28 @@ function showTokenPreviewBanner(restaurant){
   document.body.prepend(bar);
 }
 
+/* Step 2.7: when a restaurant's plan has ended, customers still get its menu as a plain list (no exploding dishes, no ordering). */
+function renderPlainMenu(restaurant){
+  const groups = {};
+  (DISHES || []).forEach(d=>{ const c = d.category || 'Menu'; (groups[c] = groups[c] || []).push(d); });
+  const cats = Object.keys(groups);
+  let html = '<div class="plain-menu" style="max-width:640px;margin:0 auto;padding:4px 4px 28px;">';
+  if(!cats.length) html += '<div class="empty">The menu is empty right now.</div>';
+  cats.forEach(c=>{
+    html += '<h3 style="margin:22px 0 8px;font-size:15px;letter-spacing:.06em;text-transform:uppercase;color:var(--brass);">' + escapeHtml(c) + '</h3>';
+    groups[c].forEach(d=>{
+      const inc = (d.ingredients || []).filter(i=>i.included).map(i=>i.name);
+      html += '<div style="display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.08);">'
+        + '<div style="min-width:0;"><div style="font-weight:700;">' + escapeHtml(d.name) + (d.soldOut ? ' <span style="font-weight:400;opacity:.7;">(sold out)</span>' : '') + '</div>'
+        + (inc.length ? '<div style="font-size:12.5px;opacity:.7;margin-top:2px;">' + escapeHtml(inc.join(', ')) + '</div>' : '')
+        + '</div><div style="font-weight:700;white-space:nowrap;">' + fmt(d.basePrice) + '</div></div>';
+    });
+  });
+  html += '<div style="margin-top:22px;font-size:13px;opacity:.7;text-align:center;">Online ordering is not available right now. Please order at the counter.</div></div>';
+  setMasthead(restaurant.name, 'Menu');
+  document.getElementById('panel').innerHTML = html;
+}
+
 async function bootCustomer(){
   PUBLIC_SLUG = ROUTE.preview ? ROUTE.token : ROUTE.slug;
   const restaurant = await apiGetRestaurant(PUBLIC_SLUG);
@@ -274,6 +296,7 @@ async function bootCustomer(){
     console.error(e);
     return;
   }
+  if(restaurant.plain){ renderPlainMenu(restaurant); return; }
   renderCustomerPage();
 }
 
@@ -293,9 +316,15 @@ function statusCardHtml(){
     title = 'Your private preview is ready';
     text = 'Check your WhatsApp for the private link. Orders placed there are practice orders and ring your kitchen screen.'
       + (r.previewUntil ? ' The link works until ' + day(r.previewUntil) + '.' : '');
-  }else if(st === 'expired'){
+  }else if(r.phase === 'expired' || st === 'expired'){
     title = 'Your plan has ended';
-    text = 'Please contact Explodish to renew.';
+    text = 'Customers now see a plain menu and cannot order. Message Explodish on WhatsApp to renew and switch the exploding menu and ordering back on.';
+  }else if(r.phase === 'grace'){
+    title = 'Your plan has ended: please renew';
+    text = 'Your plan ended on ' + day(r.paidUntil) + '. Your menu and ordering keep working until ' + day(r.graceEndsOn) + '. Message Explodish on WhatsApp to renew.';
+  }else if(r.phase === 'ending'){
+    title = 'Your plan ends soon';
+    text = 'Your plan ends on ' + day(r.paidUntil) + ' (' + (r.daysLeft === 0 ? 'today' : r.daysLeft + ' day' + (r.daysLeft === 1 ? '' : 's') + ' left') + '). Message Explodish on WhatsApp to renew.';
   }else if(r.paidUntil){
     title = 'You are live';
     text = 'Your menu is open to customers. Your plan is active until ' + day(r.paidUntil) + '.';

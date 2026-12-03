@@ -39,11 +39,34 @@
   function menuLink(r) { return (state.publicUrl || location.origin) + '/r/' + r.slug; }
   function previewLink(r) { return r.previewToken ? (state.publicUrl || location.origin) + '/p/' + r.previewToken : menuLink(r); }
   function addDays(n) { return new Date(Date.now() + n * 86400000).toISOString().slice(0, 10); }
+  function addDaysFrom(day, n) { return new Date(new Date(day + 'T00:00:00Z').getTime() + n * 86400000).toISOString().slice(0, 10); }
+  /* the day a renewal starts from: today, or the paid-until date if it is still ahead (renewing early adds to it) */
+  function renewFrom(r) { const t = new Date().toISOString().slice(0, 10); const p = r.status === 'live' && r.paidUntil ? String(r.paidUntil).slice(0, 10) : ''; return p > t ? p : t; }
+  function needsAttention(r) { return ['ending', 'grace', 'expired'].indexOf(r.phase) !== -1; }
+  function badgeStatus(r) { return r.phase === 'expired' ? 'expired' : r.status; }
+  function phaseText(r) {
+    if (r.phase === 'ending') return 'plan ends ' + (r.daysLeft === 0 ? 'today' : 'in ' + r.daysLeft + ' day' + (r.daysLeft === 1 ? '' : 's'));
+    if (r.phase === 'grace') return 'plan ended ' + (-r.daysLeft) + ' day' + (r.daysLeft === -1 ? '' : 's') + ' ago (works until ' + r.graceEndsOn + ')';
+    if (r.phase === 'expired') return 'plan expired: plain menu, no orders';
+    return '';
+  }
+  function liveLine(r) {
+    if (r.phase === 'expired') return 'Plan ended. Customers see a plain menu and cannot order. Pick a date and press the button to renew.';
+    if (r.phase === 'grace') return 'Plan ended ' + (-r.daysLeft) + ' day(s) ago. Still working until ' + r.graceEndsOn + ' (grace).';
+    if (r.phase === 'ending') return 'Live until ' + String(r.paidUntil).slice(0, 10) + ' (' + (r.daysLeft === 0 ? 'ends today' : r.daysLeft + ' day(s) left') + '). Their menu is open to customers.';
+    return 'Live' + (r.paidUntil ? ' until ' + String(r.paidUntil).slice(0, 10) : ' (no end date)') + '. Their menu is open to customers.';
+  }
   const TEMPLATES = [
     { label: 'Got your menu', text: r => 'Hi! This is Explodish. We got the menu for ' + r.name + '. We are building your menu now and will send you a private preview here.' },
     { label: 'Preview ready', text: r => 'Hi! Your Explodish preview for ' + r.name + ' is ready: ' + previewLink(r) + '\nOpen it on your phone, tap a dish and change it. Tell us what you think.' },
     { label: 'Go live', text: r => 'Glad you like it! If you want to put ' + r.name + ' live on your table QR codes, reply here and we will share the next step.' },
-    { label: 'You are live', text: r => 'You are live! Your menu is now open to customers. Log in at ' + (state.publicUrl || location.origin) + '/admin to print your table QR codes and put them on your tables.' }
+    { label: 'You are live', text: r => 'You are live! Your menu is now open to customers. Log in at ' + (state.publicUrl || location.origin) + '/admin to print your table QR codes and put them on your tables.' },
+    { label: 'Renewal reminder', text: r => {
+      const d = String(r.paidUntil || '').slice(0, 10);
+      if (!d) return 'Hi! Your Explodish plan for ' + r.name + ' is coming up for renewal. To keep everything running, reply here and we will share the renewal details.';
+      if (r.phase === 'grace' || r.phase === 'expired') return 'Hi! Your Explodish plan for ' + r.name + ' ended on ' + d + '. To keep your exploding menu and ordering running, reply here and we will share the renewal details.';
+      return 'Hi! Your Explodish plan for ' + r.name + ' ends on ' + d + '. To keep everything running, reply here and we will share the renewal details.';
+    } }
   ];
   function waLink(r, text) { return 'https://wa.me/' + waDigits(r) + '?text=' + encodeURIComponent(text); }
   function current() { return state.list.find(r => r.id === state.openId); }
@@ -68,14 +91,15 @@
   function listView() {
     const counts = { all: state.list.length };
     STATUSES.forEach(s => { counts[s] = state.list.filter(r => r.status === s).length; });
-    const chips = ['all'].concat(STATUSES).map(s => el('button', {
+    counts.attention = state.list.filter(needsAttention).length;
+    const chips = ['all', 'attention'].concat(STATUSES).map(s => el('button', {
       class: 'chip' + (state.filter === s ? ' on' : ''),
-      text: (s === 'all' ? 'All' : LABEL[s]) + ' ' + counts[s],
+      text: (s === 'all' ? 'All' : s === 'attention' ? 'Needs attention' : LABEL[s]) + ' ' + counts[s],
       onclick: () => { state.filter = s; listView(); }
     }));
-    const rows = state.list.filter(r => state.filter === 'all' || r.status === state.filter).map(r => el('div', { class: 'card tap', onclick: () => openRestaurant(r.id) }, [
-      el('div', { class: 'top' }, [el('div', { class: 'name', text: r.name }), el('span', { class: 'badge s-' + r.status, text: LABEL[r.status] })]),
-      el('div', { class: 'muted', text: [r.whatsapp || 'no WhatsApp', r.plan || 'no plan', 'signed up ' + ago(r.createdAt)].join('  ·  ') }),
+    const rows = state.list.filter(r => state.filter === 'all' || (state.filter === 'attention' ? needsAttention(r) : r.status === state.filter)).map(r => el('div', { class: 'card tap', onclick: () => openRestaurant(r.id) }, [
+      el('div', { class: 'top' }, [el('div', { class: 'name', text: r.name }), el('span', { class: 'badge s-' + badgeStatus(r), text: LABEL[badgeStatus(r)] })]),
+      el('div', { class: 'muted', text: [r.whatsapp || 'no WhatsApp', r.plan || 'no plan', 'signed up ' + ago(r.createdAt), phaseText(r)].filter(Boolean).join('  ·  ') }),
       el('div', { class: 'muted', text: r.fileCount + ' menu file' + (r.fileCount === 1 ? '' : 's') + '  ·  ' + r.dishCount + ' dish' + (r.dishCount === 1 ? '' : 'es') })
     ]));
     show([
@@ -93,7 +117,7 @@
     if (!r) { state.view = 'list'; return listView(); }
     const statusBtns = STATUSES.map(s => el('button', { class: 'btn' + (r.status === s ? ' on' : ' sec'), text: LABEL[s], onclick: () => save({ status: s }) }));
     const paid = el('input', { type: 'date', value: r.paidUntil ? String(r.paidUntil).slice(0, 10) : '' });
-    const liveDate = el('input', { type: 'date', value: addDays(r.plan === 'yearly' ? 365 : 30) });
+    const liveDate = el('input', { type: 'date', value: addDaysFrom(renewFrom(r), r.plan === 'yearly' ? 365 : 30) });
     const fileNodes = state.files.map(f => {
       const url = '/api/ops/restaurants/' + encodeURIComponent(r.id) + '/files/' + encodeURIComponent(f.name);
       return f.type === 'pdf'
@@ -131,10 +155,10 @@
       ]),
       el('h2', { text: 'Go live' }),
       el('div', { class: 'muted', text: r.status === 'live'
-        ? 'Live' + (r.paidUntil ? ' until ' + String(r.paidUntil).slice(0, 10) : ' (no end date)') + '. Their menu is open to customers.'
+        ? liveLine(r)
         : 'Opens their menu to customers. Do this after they have paid, or for a free pilot.' }),
       el('div', { class: 'row' }, [liveDate,
-        el('button', { class: 'btn', text: r.status === 'live' ? 'Extend to this date' : 'Go live until this date', onclick: () => goLive(liveDate.value || undefined) }),
+        el('button', { class: 'btn', text: r.status === 'live' ? (['grace', 'expired'].indexOf(r.phase) !== -1 ? 'Renew until this date' : 'Extend to this date') : 'Go live until this date', onclick: () => goLive(liveDate.value || undefined) }),
         el('button', { class: 'btn sec', text: 'Go live, no end date (pilot)', onclick: () => goLive(null) })]),
       el('h2', { text: 'Paid until' }),
       el('div', { class: 'row' }, [paid,

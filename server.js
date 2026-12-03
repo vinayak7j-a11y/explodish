@@ -111,7 +111,7 @@ function requireAuth(req, res, next) {
 
 // What the logged-in owner sees about their own account.
 function ownerRestaurant(r) {
-  return { id: r.id, slug: r.slug, name: r.name, email: r.email, active: r.active, createdAt: r.createdAt, status: r.status, plan: r.plan, whatsapp: r.whatsapp, paidUntil: r.paidUntil, previewUntil: r.previewUntil };
+  return { id: r.id, slug: r.slug, name: r.name, email: r.email, active: r.active, createdAt: r.createdAt, status: r.status, plan: r.plan, whatsapp: r.whatsapp, paidUntil: r.paidUntil, previewUntil: r.previewUntil, ...billingOf(r) };
 }
 // What the public (customers scanning a QR code) sees. No email, no dates.
 function customerRestaurant(r) {
@@ -327,7 +327,7 @@ function opsRestaurant(r) {
   return {
     id: r.id, name: r.name, slug: r.slug, email: r.email, whatsapp: r.whatsapp, plan: r.plan, status: r.status,
     active: r.active, paidUntil: r.paidUntil, createdAt: r.createdAt, dishCount: r.dishCount || 0, fileCount: listMenuFiles(r.id).length,
-    previewToken: r.previewToken, previewUntil: r.previewUntil
+    previewToken: r.previewToken, previewUntil: r.previewUntil, ...billingOf(r)
   };
 }
 app.post('/api/ops/login', rateLimit(10, 15 * 60 * 1000), (req, res) => {
@@ -393,7 +393,10 @@ app.post('/api/ops/restaurants/:id/go-live', requireOps, (req, res) => {
   const b = req.body || {};
   let paidUntil;
   if (b.paidUntil === undefined) {
-    paidUntil = new Date(Date.now() + (r.plan === 'yearly' ? 365 : 30) * 86400000).toISOString().slice(0, 10);
+    const today = new Date().toISOString().slice(0, 10);
+    const cur = r.status === 'live' ? dayOf(r.paidUntil) : null;
+    const from = cur && cur > today ? cur : today; // renewing early adds to the days already paid
+    paidUntil = new Date(new Date(from + 'T00:00:00Z').getTime() + (r.plan === 'yearly' ? 365 : 30) * 86400000).toISOString().slice(0, 10);
   } else if (b.paidUntil === null) {
     paidUntil = null;
   } else {
@@ -452,6 +455,25 @@ app.get('/api/ops/restaurants/:id/files/:name', requireOps, (req, res) => {
 /* Step 2.5: private preview. A restaurant whose status is 'preview' is closed to the public at /r/<slug>.
    It is reachable at its private link /p/<secret> for a limited time, where orders are only practice orders.
    Its own owner (and the founder, in founder view) can still see the menu from the dashboard. */
+/* Step 2.7: plan dates. A live restaurant with a paid-until date keeps working for GRACE_DAYS after that date,
+   then customers get a plain menu (no exploding dishes, no ordering). The phase is worked out from the date every
+   time, so no background job is needed. Dates are UTC days. A live restaurant with no date (free pilot) never ends. */
+const GRACE_DAYS = 7;
+const ENDING_SOON_DAYS = 7;
+const dayOf = s => (typeof s === 'string' && /^\d{4}-\d{2}-\d{2}/.test(s)) ? s.slice(0, 10) : null;
+const dayNumber = s => Math.floor(new Date(s + 'T00:00:00Z').getTime() / 86400000);
+function billingOf(r) {
+  if (!r) return { phase: 'live', daysLeft: null, graceEndsOn: null };
+  if (r.status !== 'live') return { phase: r.status, daysLeft: null, graceEndsOn: null }; // waiting, building, preview, expired
+  const paid = dayOf(r.paidUntil);
+  if (!paid) return { phase: 'live', daysLeft: null, graceEndsOn: null };
+  const daysLeft = dayNumber(paid) - dayNumber(new Date().toISOString().slice(0, 10));
+  const graceEndsOn = new Date((dayNumber(paid) + GRACE_DAYS) * 86400000).toISOString().slice(0, 10);
+  if (daysLeft >= 0) return { phase: daysLeft <= ENDING_SOON_DAYS ? 'ending' : 'live', daysLeft, graceEndsOn };
+  if (-daysLeft <= GRACE_DAYS) return { phase: 'grace', daysLeft, graceEndsOn };
+  return { phase: 'expired', daysLeft, graceEndsOn };
+}
+function isExpired(r) { return billingOf(r).phase === 'expired'; }
 function ownerIdFromCookie(req) {
   try {
     const t = req.cookies && req.cookies[COOKIE_NAME];
@@ -482,7 +504,9 @@ function activeBySlug(slug) {
 app.get(['/api/r/:slug', '/api/preview/:token'], (req, res) => {
   const restaurant = restaurantForCustomer(req);
   if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
-  res.json(req.previewTest ? { ...customerRestaurant(restaurant), preview: { until: restaurant.previewUntil } } : customerRestaurant(restaurant));
+  const payload = req.previewTest ? { ...customerRestaurant(restaurant), preview: { until: restaurant.previewUntil } } : customerRestaurant(restaurant);
+  if (!req.previewTest && isExpired(restaurant)) payload.plain = true; // plan ended: the page shows a plain menu
+  res.json(payload);
 });
 
 app.get(['/api/r/:slug/dishes', '/api/preview/:token/dishes'], (req, res) => {
@@ -610,6 +634,11 @@ app.post(['/api/r/:slug/orders', '/api/preview/:token/orders'], rateLimit(200, 1
     if (prior) return res.status(200).json(prior);
   } else {
     delete order.clientId;
+  }
+
+  // Plan ended: customers see a plain menu and cannot order (step 2.7). Practice orders from the private preview are not affected.
+  if (!req.previewTest && isExpired(restaurant)) {
+    return res.status(409).json({ error: 'Online ordering is not available right now. Please order at the counter.', code: 'ordering_unavailable' });
   }
 
   // Kitchen paused ordering (checked after the retry check, so an order sent just before the pause still succeeds)
