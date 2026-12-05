@@ -5,8 +5,10 @@ and fix anything that differs. Prices and screens change, so check each provider
 
 ## 0. What you need
 - A small Linux server (VPS) with **Ubuntu 24.04**, 1 GB RAM is enough for a few restaurants. In India, plans started around
-  US$4 to 6 a month (about ₹350 to ₹500) at DigitalOcean Bangalore and from about ₹600 a month at Hostinger or Vultr in Mumbai
-  when this was written (Nov 2026). Some bill only in US dollars by card; others take UPI. Check before paying.
+  roughly US$4 to 6 a month at DigitalOcean Bangalore (card in dollars only). For UPI in rupees, Iotamine (New Delhi) listed a
+  1 vCPU, 2 GB server at about ₹548 a month before 18% GST (about ₹647), billed by the hour, paid from prepaid credit with a
+  ₹1,000 minimum that is not refundable (its own pages, Nov 2026; its KYC rules were not confirmed). Vultr cannot take UPI.
+  Prices and rules change, so check the provider's own page before paying.
 - A **domain name** (usually a few hundred rupees a year). HTTPS needs one, and phones only allow lock-screen
   notifications on HTTPS. For a one-day demo with no domain, see "Quick demo" at the end.
 - Your GitHub repo: https://github.com/vinayak7j-a11y/explodish
@@ -40,7 +42,8 @@ nano .env
 
 In `.env` fill in at least `JWT_SECRET` (make one with
 `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`), `PUBLIC_URL` (https://menu.yourdomain.com)
-and `PUSH_CONTACT`. Leave `NODE_ENV=production` and `TRUST_PROXY=1`. Then:
+and `PUSH_CONTACT`. Also set `OPS_PASSWORD` to a long password only you know: it opens your founder page at `/ops`, and without it `/ops` stays
+switched off in production. Leave `NODE_ENV=production` and `TRUST_PROXY=1`. Then:
 
 ```
 chown -R explodish:explodish /opt/explodish
@@ -65,14 +68,21 @@ systemctl reload caddy
 Put your real domain in place of `menu.yourdomain.com`. Open https://menu.yourdomain.com/healthz. You should see `{"ok":true}`.
 
 ## 4. First check
-1. Open https://menu.yourdomain.com/admin and register the first restaurant.
+1. Open https://menu.yourdomain.com/admin and register the first restaurant. It starts as "waiting" and its public menu stays
+   closed until you press **Go live** for it in `/ops` (step 5 below).
 2. Add a few dishes, press **Send a test order** in the Kitchen tab.
 3. Turn on lock-screen notifications on your phone (Kitchen tab) and send a test notification.
-4. Make the table QR codes from the public address and scan one with another phone.
+4. Make the table QR codes from the public address and scan one with another phone (after step 5, because a restaurant that is not live is closed).
+5. Open https://menu.yourdomain.com/ops, log in with `OPS_PASSWORD`, pick the restaurant, press **Go live**, then scan the QR code.
+   Also try **Start 7-day preview** and open the private link on a phone.
 
 ## 5. Backups (do not skip)
 Automatic: with `BACKUP_DIR` set, the app makes a checked copy every 24 hours and keeps the last 14.
 Make one by hand any time: `cd /opt/explodish && sudo -u explodish node --env-file=.env backup.js`.
+
+The automatic backup covers the database only (restaurants, dishes, orders and the payment log). The menu photos and PDFs that
+restaurants upload live in `/opt/explodish/data/uploads` and are **not** in it. Copy that folder too:
+`scp -r root@SERVER_IP:/opt/explodish/data/uploads ~/explodish-uploads`
 
 Copies on the same server are not enough if the server is lost. Once a week copy them to your Mac:
 

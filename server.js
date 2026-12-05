@@ -686,7 +686,10 @@ app.post(['/api/r/:slug/orders', '/api/preview/:token/orders'], rateLimit(200, 1
   if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
     return res.status(400).json({ error: 'Invalid order' });
   }
-  const order = cleanValue(req.body, 0, { maxDepth: 8, maxStr: 500, maxArr: 200 });
+  const sent = cleanValue(req.body, 0, { maxDepth: 8, maxStr: 500, maxArr: 200 });
+  // Only these three things are ever taken from the phone. Everything else (test, number, status, times, id, total...)
+  // is decided by the server, so a phone cannot mark its own order as a test order or invent other fields.
+  const order = { items: sent.items, table: sent.table, clientId: sent.clientId };
   // The kitchen screen assumes a clean shape, so never store anything else.
   if (!Array.isArray(order.items) || order.items.length === 0 || order.items.length > 50) {
     return res.status(400).json({ error: 'Your order is empty' });
