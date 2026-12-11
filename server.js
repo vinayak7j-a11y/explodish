@@ -383,6 +383,21 @@ app.put('/api/ops/restaurants/:id', requireOps, (req, res) => {
   const fresh = store.findById(r.id);
   res.json(opsRestaurant({ ...fresh, dishCount: store.listDishes(r.id).length }));
 });
+/* ---------- Setup checklist for the owner (step 2.9) ---------- */
+/* What is already done, worked out from the data. The owner's page turns it into a checklist. */
+app.get('/api/setup', requireAuth, (req, res) => {
+  const rid = req.restaurantId;
+  const dishes = store.listDishes(rid);
+  const r = store.findById(rid);
+  res.json({
+    dishes: dishes.length,
+    needsReview: dishes.filter(d => d.needsReview).length,
+    alertsOn: store.listPushSubs(rid).length > 0 || !!store.getTelegramChat(rid),
+    testOrderSent: store.listOrders(rid).some(o => o.test),
+    live: !!r && (r.status === 'live' || r.status === 'expired')
+  });
+});
+
 /* ---------- Password change and founder reset (step 2.3c) ---------- */
 const TEMP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'; // no look-alike characters (no i, l, o, 0, 1)
 function newTempPassword() {

@@ -300,6 +300,35 @@ async function bootCustomer(){
   renderCustomerPage();
 }
 
+/* "Get ready for your first customers": ticks itself from the data and disappears when everything is done. */
+async function loadSetupCard(){
+  const mount = document.getElementById('setupMount');
+  if(!mount) return;
+  let s;
+  try{ const r = await fetch('/api/setup'); if(!r.ok) return; s = await r.json(); }catch(e){ return; }
+  const n = Number(s.dishes) || 0, rev = Number(s.needsReview) || 0;
+  const items = [
+    { done: n >= 3, title: 'Add your menu', hint: n >= 3 ? n + ' dishes are on your menu.' : 'Add at least 3 dishes. Take a photo of your menu or paste it in "Add your menu" below.' },
+    { done: n > 0 && rev === 0, title: 'Check the ingredients', hint: n === 0 ? 'Add your menu first.' : (rev ? rev + ' dish' + (rev === 1 ? ' needs' : 'es need') + ' its ingredients checked. Look for "Check ingredients" in the list below.' : 'All your dishes are checked.') },
+    { done: !!s.alertsOn, title: 'Turn on kitchen alerts', hint: s.alertsOn ? 'Your phone will be told about every new order.' : 'So no order is missed, turn on lock-screen notifications or Telegram in Kitchen & dashboard.', go: !s.alertsOn },
+    { done: !!s.testOrderSent, title: 'Send a test order', hint: s.testOrderSent ? 'You have seen an order arrive.' : 'In Kitchen & dashboard, press "Send a test order" and watch it arrive.', go: !s.testOrderSent },
+    { done: !!s.live, title: 'Go live', hint: s.live ? 'Your menu is open to customers.' : 'Explodish opens your menu to customers after your private preview.' }
+  ];
+  const done = items.filter(i=>i.done).length;
+  if(done === items.length){ mount.innerHTML = ''; return; }
+  const rows = items.map(i=>
+    '<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid rgba(255,255,255,.08);">'
+    + '<div style="flex:0 0 22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;'
+    + (i.done ? 'background:#2f7d4f;color:#fff;">&#10003;' : 'border:1.5px solid rgba(255,255,255,.35);">&nbsp;') + '</div>'
+    + '<div style="min-width:0;flex:1;"><div style="font-weight:700;' + (i.done ? 'opacity:.7;' : '') + '">' + i.title + '</div>'
+    + '<div style="font-size:13px;opacity:.75;margin-top:2px;">' + i.hint + '</div>'
+    + (i.go ? '<button type="button" class="btn small secondary setup-go" style="margin-top:6px;">Open Kitchen &amp; dashboard</button>' : '')
+    + '</div></div>').join('');
+  mount.innerHTML = '<div class="section-card" id="setupCard"><h3>Get ready for your first customers</h3>'
+    + '<div class="sc-desc" style="margin-bottom:6px;">' + done + ' of ' + items.length + ' done</div>' + rows + '</div>';
+  mount.querySelectorAll('.setup-go').forEach(b=> b.addEventListener('click', ()=>{ activeTab = 'kitchen'; renderAdminTabs(); renderAdmin(); window.scrollTo(0, 0); }));
+}
+
 /* Change password. After a founder reset it opens by itself and asks for a new password (the temporary one is the "current" one). */
 function accountCardHtml(){
   const r = CURRENT_RESTAURANT || {};
@@ -1424,6 +1453,7 @@ function ownerView(){
 
   return `
     ${statusCardHtml()}
+    <div id="setupMount"></div>
     ${accountCardHtml()}
     ${importCardHtml()}
     ${typeof previewCardHtml === 'function' ? previewCardHtml() : ''}
@@ -1819,6 +1849,7 @@ function attachOwnerHandlers(){
   });
 
   wireAccountCard();
+  loadSetupCard();
   document.getElementById('tableCount').addEventListener('input', e=>{
     tableQrCount = Math.max(1, Math.min(200, parseInt(e.target.value)||1));
   });
