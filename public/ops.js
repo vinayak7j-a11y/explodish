@@ -4,7 +4,7 @@
   const root = document.getElementById('root');
   const STATUSES = ['waiting', 'building', 'preview', 'live', 'expired'];
   const LABEL = { waiting: 'Waiting', building: 'Building', preview: 'Preview', live: 'Live', expired: 'Expired' };
-  const state = { view: 'boot', list: [], filter: 'all', openId: null, files: [], publicUrl: '', error: '', message: '', payments: [], summary: null, tempPassword: null };
+  const state = { view: 'boot', list: [], filter: 'all', openId: null, files: [], publicUrl: '', error: '', message: '', payments: [], summary: null, tempPassword: null, report: null, reportDays: 7 };
 
   function el(tag, props, kids) {
     const e = document.createElement(tag);
@@ -176,6 +176,19 @@
       el('div', { class: 'row' }, [paid,
         el('button', { class: 'btn', text: 'Save', onclick: () => save({ paidUntil: paid.value || null }) }),
         el('button', { class: 'btn sec', text: 'Clear', onclick: () => save({ paidUntil: null }) })]),
+      el('h2', { text: 'Report' }),
+      el('div', { class: 'row' }, [7, 30].map(n => el('button', { class: 'btn' + (state.reportDays === n ? '' : ' sec'), text: 'Last ' + n + ' days', onclick: () => loadReport(n) }))),
+      state.report ? el('div', { class: 'card' }, [
+        el('div', { class: 'muted', text: state.report.from + ' to ' + state.report.to + '  ·  test and cancelled orders are not counted' }),
+        el('div', { class: 'name', text: state.report.orders + ' order' + (state.report.orders === 1 ? '' : 's') + '  ·  ₹' + state.report.revenue + (state.report.avgOrder !== null ? '  ·  average ₹' + state.report.avgOrder : '') }),
+        el('div', { class: 'muted', text: state.report.orders ? ('Orders with an add-on: ' + state.report.withAddon + ' of ' + state.report.orders + ' (' + state.report.addonShare + '%)  ·  add-on sales ₹' + state.report.addonRevenue) : 'No orders in this period.' }),
+        state.report.topAddons.length ? el('div', { class: 'muted', text: 'Top add-ons: ' + state.report.topAddons.map(a => a.name + ' (' + a.count + ')').join(', ') }) : null,
+        state.report.cancelled ? el('div', { class: 'muted', text: 'Cancelled: ' + state.report.cancelled }) : null,
+        el('div', { class: 'row' }, [
+          el('a', { class: 'btn' + (waDigits(r) ? '' : ' sec'), href: waDigits(r) ? waLink(r, reportText(r, state.report)) : '#', target: '_blank', rel: 'noopener', text: 'WhatsApp: send report' }),
+          el('button', { class: 'btn sec', text: 'Copy message', onclick: () => { try { navigator.clipboard.writeText(reportText(r, state.report)); state.message = 'Copied'; } catch (e) { state.message = 'Could not copy'; } detailView(); } })
+        ])
+      ]) : el('div', { class: 'muted', text: 'Loading...' }),
       el('h2', { text: 'Payments' }),
       el('div', { class: 'muted', text: (r.paymentsCount || 0) + ' recorded  ·  total ₹' + (r.paymentsTotal || 0) + (r.lastPaymentOn ? '  ·  last on ' + r.lastPaymentOn : '') }),
       state.payments.length ? el('div', {}, payRows) : null,
@@ -228,6 +241,21 @@
     } catch (e) { state.error = e.message; }
     detailView();
   }
+  async function loadReport(days) {
+    state.reportDays = days; state.report = null; state.error = ''; state.message = '';
+    detailView();
+    try { state.report = await api('GET', '/api/ops/restaurants/' + encodeURIComponent(state.openId) + '/report?days=' + days); } catch (e) { state.error = e.message; }
+    detailView();
+  }
+  /* The message to send the restaurant. It only says what customers did; it does not claim the product caused it. */
+  function reportText(r, d) {
+    const head = 'Hi! Here is your Explodish report for ' + r.name + ', last ' + d.days + ' days (' + d.from + ' to ' + d.to + '): ';
+    if (!d.orders) return head + 'no orders came through this time. If you like, we can help put the QR codes where more guests will see them.';
+    let t = head + d.orders + ' order' + (d.orders === 1 ? '' : 's') + ', ₹' + d.revenue + ' in sales, average order ₹' + d.avgOrder + '. '
+      + d.withAddon + ' of ' + d.orders + ' orders (' + d.addonShare + '%) included at least one add-on, and customers added ₹' + d.addonRevenue + ' of extras.';
+    if (d.topAddons.length) t += ' Most popular add-ons: ' + d.topAddons.map(a => a.name + ' (' + a.count + ')').join(', ') + '.';
+    return t;
+  }
   async function reloadList() {
     try { state.list = await api('GET', '/api/ops/restaurants'); state.summary = await api('GET', '/api/ops/summary'); } catch (e) { state.error = e.message; }
   }
@@ -274,10 +302,11 @@
     } catch (e) { state.error = e.message; detailView(); }
   }
   async function openRestaurant(id) {
-    state.openId = id; state.view = 'detail'; state.files = []; state.payments = []; state.tempPassword = null; state.error = ''; state.message = '';
+    state.openId = id; state.view = 'detail'; state.files = []; state.payments = []; state.tempPassword = null; state.report = null; state.reportDays = 7; state.error = ''; state.message = '';
     detailView();
     try { state.files = await api('GET', '/api/ops/restaurants/' + encodeURIComponent(id) + '/files'); } catch (e) { state.error = e.message; }
     try { state.payments = await api('GET', '/api/ops/restaurants/' + encodeURIComponent(id) + '/payments'); } catch (e) { state.error = e.message; }
+    try { state.report = await api('GET', '/api/ops/restaurants/' + encodeURIComponent(id) + '/report?days=7'); } catch (e) { state.error = e.message; }
     if (state.openId === id) detailView();
   }
   async function refresh() {

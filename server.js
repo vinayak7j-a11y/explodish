@@ -457,6 +457,41 @@ app.delete('/api/ops/restaurants/:id/payments/:pid', requireOps, (req, res) => {
   res.json({ ok: true, ...store.paymentSummary(r.id) });
 });
 
+/* ---------- Report for one restaurant (step 2.8) ---------- */
+/* Same rules as the owner's dashboard: test orders and cancelled orders are not counted. A "day" is a calendar day in REPORT_TZ.
+   The last N days include today. */
+const reportDayKey = d => new Date(d).toLocaleDateString('en-CA', { timeZone: REPORT_TZ });
+function buildReport(rid, days) {
+  const from = reportDayKey(Date.now() - (days - 1) * 86400000), to = reportDayKey(Date.now());
+  const all = store.listOrders(rid).filter(o => !o.test && reportDayKey(o.time) >= from && reportDayKey(o.time) <= to);
+  const valid = all.filter(o => o.status !== 'cancelled');
+  const revenue = valid.reduce((s, o) => s + (o.total || 0), 0);
+  const addonRevenue = valid.reduce((s, o) => s + (o.upsell || 0), 0);
+  const withAddon = valid.filter(o => o.upsell > 0).length;
+  const counts = new Map();
+  valid.forEach(o => (o.items || []).forEach(it => (it.deltas || []).forEach(d => {
+    if (d && d.amount > 0) {
+      const name = String(d.label || '').replace(/^\+\s*(\d+\s+)?/, '').trim();
+      if (name) counts.set(name, (counts.get(name) || 0) + 1);
+    }
+  })));
+  const topAddons = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([name, count]) => ({ name, count }));
+  return {
+    days, from, to, orders: valid.length, revenue,
+    avgOrder: valid.length ? Math.round(revenue / valid.length) : null,
+    withAddon, addonShare: valid.length ? Math.round(withAddon * 100 / valid.length) : null,
+    addonRevenue, cancelled: all.length - valid.length, topAddons
+  };
+}
+app.get('/api/ops/restaurants/:id/report', requireOps, (req, res) => {
+  const r = store.findById(String(req.params.id));
+  if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+  const raw = req.query.days === undefined ? '7' : String(req.query.days);
+  const days = /^\d{1,3}$/.test(raw) ? Number(raw) : 0;
+  if (days < 1 || days > 90) return res.status(400).json({ error: 'Days must be a whole number from 1 to 90' });
+  res.json(buildReport(r.id, days));
+});
+
 /* true only for a real calendar day written like 2026-12-31 */
 function realDay(s) {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
