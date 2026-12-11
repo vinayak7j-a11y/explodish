@@ -14,8 +14,8 @@
 1. Read this file fully, then `ROADMAP` in section 9. Do not restart discussions that section 2 already settled.
 2. Ask the owner to run, inside `~/Downloads/menu-app`:
    `git status -sb` and `git log --oneline -5` and `npm test`.
-   Expected: clean tree, latest commit `c64127e` or newer (the order-field fix and this v6 update come after it), and fourteen passing groups:
-   `PASS: 77`, `16`, `38`, `23`, `9`, `13`, `27`, `36`, `14`, `41`, `27`, `27`, `55`, then the order-field group `14`.
+   Expected: clean tree, latest commit `0b1c3cf` or newer, and sixteen passing groups:
+   `PASS: 77`, `16`, `38`, `23`, `9`, `13`, `27`, `36`, `14`, `41`, `27`, `27`, `55`, `14`, `15`, `22`.
 3. Phase 1 (orders must never be lost) and Phase 2 (the restaurant lifecycle, section 3.7) are BUILT. What is still **unconfirmed by the owner on real devices** (ask, one question at a time):
    (a) Chrome desktop notification test on their Mac (Kitchen tab -> Lock-screen notifications -> Turn on -> Send test notification),
    (b) a real Telegram bot (token in `.env`, Phone alerts card, locked-phone test), (c) a real print of a ticket,
@@ -233,6 +233,12 @@ Going live does not record a payment, and recording a payment does not renew any
 Table `payments` (`id, restaurant_id, amount, paid_on, method, note, created_at`). Backups of the database include them; the uploaded menu files are NOT in the backup (copy `data/uploads` by hand).
 **Order fields:** only `items`, `table` and `clientId` are taken from a customer's phone; the server decides everything else (this was fixed after v5).
 
+**Report (2.8) and setup checklist (2.9).** In `/ops`, each restaurant has a Report section for the last 7 or 30 days (today plus the days before, in `REPORT_TZ`, default India time):
+orders, sales, average order, how many orders had an add-on and the rupees of extras, top 3 add-ons, cancelled count, and a WhatsApp message to send the restaurant. It counts like the owner's
+dashboard (test and cancelled orders are not counted) and states only what customers did. Endpoint: `GET /api/ops/restaurants/:id/report?days=1..90`.
+In the owner tools a "Get ready for your first customers" card ticks itself (3 or more dishes, ingredients checked, kitchen alerts on via lock-screen or Telegram, a test order sent, live)
+and disappears when all are done. Endpoint: `GET /api/setup`. Tests: `test/report.js`, `test/setup.js`.
+
 **New endpoints.** Owner: `POST /api/auth/register` now also takes `whatsapp` and `plan`; `GET/POST/DELETE /api/menu-files`; `POST /api/auth/change-password`;
 `GET /api/auth/me` now also gives `status, plan, whatsapp, paidUntil, previewUntil, phase, daysLeft, graceEndsOn, mustChangePassword, viaOps`.
 Customer: everything under `/api/r/:slug/...` also exists under `/api/preview/:token/...`; page `/p/:token`.
@@ -303,7 +309,7 @@ Env: `JWT_SECRET`, `PORT`, `NODE_ENV`, `TRUST_PROXY`, `PUBLIC_URL`, `DB_FILE`, `
 
 **v6 (Nov to Dec 2026), Phase 2, every step on GitHub and with all test groups passing on the owner's Mac:** `a04b4ac` 2.1 lifecycle data, `ffb7339` 2.2 sign-up and menu upload,
 `49dd345` 2.3a `/ops`, `a41f638` 2.3b open the editor from `/ops`, `b91d7a3` 2.5 private preview, `1f614a7` 2.6 go live and closed-until-live, `1c1fdb1` 2.7 expiry and plain menu,
-`c64127e` 2.3c password change and reset and the payment log, then the order-field fix and this v6 document update. Earlier work is in the table below.
+`c64127e` 2.3c password change and reset and the payment log, `25a5c90` the order-field fix and the v6 documents, `bbda36c` and `0b1c3cf` 2.8 report and 2.9 setup checklist. Earlier work is in the table below.
 
 
 | Commit | What |
@@ -328,7 +334,7 @@ Env: `JWT_SECRET`, `PORT`, `NODE_ENV`, `TRUST_PROXY`, `PUBLIC_URL`, `DB_FILE`, `
 **v6 additions.** Owner-confirmed (pasted Terminal output): every patch from 2.1 to 2.3c applied cleanly and all test groups passed on their Mac, and each was pushed.
 Verified in the assistant's sandbox Chromium at 390 px and desktop for each step: sign-up with WhatsApp and plan, menu upload, the whole `/ops` screen, founder view with the photos panel,
 private preview link and practice order reaching the kitchen as TEST, Go live, owner status card, ending/grace/expired with the plain menu, renewal, owner password change, founder reset, payment log.
-**UNVERIFIED by the owner in hand:** all of those screens on their own Mac and phone; real WhatsApp opening from the buttons; printing the QR codes; a real kitchen receiving a preview order; Safari.
+**UNVERIFIED by the owner in hand:** all of those screens (and the later report and setup checklist) on their own Mac and phone; real WhatsApp opening from the buttons; printing the QR codes; a real kitchen receiving a preview order; Safari.
 Known limits of Phase 2: no automatic reminders or WhatsApp sending (the owner's card and the Needs attention list are the reminders); the plain menu shows only the base price (no size options);
 grace is fixed at 7 days in code; dates are UTC; a login made in the same second as a password change is not signed out; deleting a payment is permanent (the log notes that it happened);
 the owner is asked to choose a new password after a reset but nothing blocks the dashboard until they do; menu files are not in the nightly backup; restaurants that were signed up
@@ -432,8 +438,7 @@ Possible follow-ups: ticket grouping by table, tablet landscape layout, auto-pri
 5.3 nightly backups DONE in code (manual off-site copy; test a restore on the real host). 5.4 monitoring: `/healthz` exists; add an uptime monitor + log review. 5.5 pilot kit. 5.6 run the pilot.
 Pilot steps: real https address, `TRUST_PROXY=1`, 5-8 real dishes via the importer, record orders, average order and add-on share, ask permission to use numbers.
 
-**Phase 2 restaurant lifecycle: BUILT in v6 (section 3.7).** Done: 2.1, 2.2, 2.3 (a, b, c), 2.5, 2.6, 2.7. Left: 2.4 PDF input and the "5 real menus under 20% fixes" test, 2.8 weekly proof report,
-2.9 onboarding checklist, 2.10 plans/terms/privacy/refund (professional review). The original plan follows for reference.
+**Phase 2 restaurant lifecycle: BUILT in v6 (section 3.7).** Done: 2.1, 2.2, 2.3 (a, b, c), 2.5, 2.6, 2.7, 2.8 (a per-restaurant report in `/ops`), 2.9 (owner setup checklist). Left: 2.4 PDF input and the "5 real menus under 20% fixes" test, 2.10 plans/terms/privacy/refund (professional review). The original plan follows for reference.
 
 **Phase 2 restaurant lifecycle (funnel), original plan:** 2.1 data (status waiting/building/preview/live/expired, paid_until, plan, whatsapp, preview_token) - 2.2 signup + plan + menu photo/PDF upload (10 MB, files not in DB) -
 2.3 `/ops` back-office (queue, image beside the editor, status buttons, payment log, WhatsApp templates, read-only view, password reset) - 2.4 bulk import: **mostly DONE** (paste + OCR + review + undo; PDF input and a "5 real menus under 20% fixes" test remain) -
@@ -453,7 +458,7 @@ Polish checklist (finish line): a new owner is live in under 3 minutes of their 
 
 1. Start: `cd ~/Downloads/menu-app` then `node --env-file=.env server.js`
 2. Restart: `kill $(lsof -ti :3000) 2>/dev/null; node --env-file=.env server.js`
-3. Test: `npm test` (expect `PASS: 77`, `16`, `38`, `23`, `9`, `13`, `27`, `36`, `14`, `41`, `27`, `27`, `55`, `14`)
+3. Test: `npm test` (expect `PASS: 77`, `16`, `38`, `23`, `9`, `13`, `27`, `36`, `14`, `41`, `27`, `27`, `55`, `14`, `15`, `22`)
 4. Apply a patch: `python3 ~/Downloads/patch-<name>.py` then `npm test`, restart, then the `git add ... / git commit -m ... / git push` block given with that patch.
 5. Backup now: `npm run backup` (makes `backups/explodish-<time>.db`). Restore (server stopped): `node restore.js backups/<file>.db`.
 6. Phone test on the same wifi: `ipconfig getifaddr en0`, open `http://<that number>:3000/admin`. (Lock-screen notifications need https, so not on this address.)
